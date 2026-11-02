@@ -1,0 +1,277 @@
+import React, { useEffect, useState } from 'react';
+import { Coins, Trash2, Filter, AlertCircle, CheckCircle } from 'lucide-react';
+import { InventoryItem, ItemRarity } from '../../types/game';
+import { useAuth } from '../../context/AuthContext';
+import { useGameSocketContext } from '../../hooks/GameSocketContext';
+
+const RARITY_CONFIG: Record<ItemRarity, { label: string; text: string; bg: string; border: string; glow: string; hex: string }> = {
+  white: {
+    label: 'Hạng Trắng (Phổ Thông)',
+    text: 'text-slate-300',
+    bg: 'bg-slate-800/80',
+    border: 'border-slate-600',
+    glow: 'shadow-slate-500/20',
+    hex: '#94a3b8'
+  },
+  blue: {
+    label: 'Hạng Xanh (Hiếm)',
+    text: 'text-blue-400',
+    bg: 'bg-blue-950/80',
+    border: 'border-blue-500',
+    glow: 'shadow-blue-500/40',
+    hex: '#3b82f6'
+  },
+  purple: {
+    label: 'Hạng Tím (Cao Cấp)',
+    text: 'text-purple-400',
+    bg: 'bg-purple-950/80',
+    border: 'border-purple-500',
+    glow: 'shadow-purple-500/40',
+    hex: '#a855f7'
+  },
+  red: {
+    label: 'Hạng Đỏ (Thần Thoại)',
+    text: 'text-rose-400',
+    bg: 'bg-rose-950/80',
+    border: 'border-rose-500',
+    glow: 'shadow-rose-500/40',
+    hex: '#f43f5e'
+  },
+  gold: {
+    label: 'Hạng Vàng (Báu Vật Dao)',
+    text: 'text-amber-300',
+    bg: 'bg-amber-950/80',
+    border: 'border-amber-400',
+    glow: 'shadow-amber-400/50',
+    hex: '#fbbf24'
+  }
+};
+
+export const InventoryView: React.FC = () => {
+  const { user, refreshUser } = useAuth();
+  const { socket } = useGameSocketContext();
+
+  const [items, setItems] = useState<InventoryItem[]>([]);
+  const [filterRarity, setFilterRarity] = useState<string>('all');
+  const [sortBy, setSortBy] = useState<'newest' | 'value_desc' | 'value_asc'>('newest');
+  const [sellingId, setSellingId] = useState<string | null>(null);
+  const [isSellingAll, setIsSellingAll] = useState(false);
+  const [actionMsg, setActionMsg] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
+
+  const loadInventory = () => {
+    if (!user) return;
+    fetch('/api/inventory', {
+      headers: {
+        Authorization: `Bearer ${localStorage.getItem('omnideck_token') || sessionStorage.getItem('omnideck_token') || ''}`
+      }
+    })
+      .then(res => res.json())
+      .then(data => {
+        if (data.success && Array.isArray(data.inventory)) {
+          setItems(data.inventory);
+        }
+      })
+      .catch(() => {});
+  };
+
+  useEffect(() => {
+    loadInventory();
+  }, [user]);
+
+  useEffect(() => {
+    if (!socket) return;
+    const handleItemGained = (payload: { item?: InventoryItem }) => {
+      loadInventory();
+      const item = payload?.item;
+      if (item) {
+        setActionMsg({
+          text: `Nhận được ${item.icon} ${item.name} (+${item.value.toLocaleString('vi-VN')} 🪙 khi bán)!`,
+          type: 'success'
+        });
+        setTimeout(() => setActionMsg(null), 4000);
+      }
+    };
+    socket.on('inventory:item-gained', handleItemGained);
+    return () => {
+      socket.off('inventory:item-gained', handleItemGained);
+    };
+  }, [socket, user]);
+
+  const handleSellItem = (item: InventoryItem) => {
+    if (!user || !socket) return;
+    setSellingId(item.id);
+    socket.emit('inventory:sell', { userId: user.id, itemId: item.id }, (res: any) => {
+      setSellingId(null);
+      if (res.success) {
+        setActionMsg({ text: `Đã bán ${item.name} và nhận +${res.earned?.toLocaleString('vi-VN')} 🪙!`, type: 'success' });
+        loadInventory();
+        refreshUser();
+      } else {
+        setActionMsg({ text: res.message || 'Lỗi khi bán vật phẩm', type: 'error' });
+      }
+      setTimeout(() => setActionMsg(null), 3500);
+    });
+  };
+
+  const handleSellAll = () => {
+    if (!user || !socket || items.length === 0) return;
+    if (!window.confirm(`Bạn có chắc chắn muốn bán toàn bộ ${items.length} vật phẩm để nhận ${totalValue.toLocaleString('vi-VN')} 🪙?`)) {
+      return;
+    }
+
+    setIsSellingAll(true);
+    socket.emit('inventory:sell-all', { userId: user.id }, (res: any) => {
+      setIsSellingAll(false);
+      if (res.success) {
+        setActionMsg({ text: `Đã bán tất cả ${res.count} vật phẩm và nhận +${res.earned?.toLocaleString('vi-VN')} 🪙!`, type: 'success' });
+        loadInventory();
+        refreshUser();
+      } else {
+        setActionMsg({ text: res.message || 'Lỗi khi bán tất cả', type: 'error' });
+      }
+      setTimeout(() => setActionMsg(null), 3500);
+    });
+  };
+
+  const totalValue = items.reduce((sum, it) => sum + (it.value || 0), 0);
+
+  const filteredItems = items
+    .filter(it => filterRarity === 'all' || it.rarity === filterRarity)
+    .sort((a, b) => {
+      if (sortBy === 'value_desc') return b.value - a.value;
+      if (sortBy === 'value_asc') return a.value - b.value;
+      return b.obtainedAt - a.obtainedAt;
+    });
+
+  return (
+    <div className="max-w-6xl mx-auto flex flex-col gap-6 pb-12">
+      {/* Notification Toast */}
+      {actionMsg && (
+        <div
+          className={`p-4 rounded-2xl border text-sm font-bold flex items-center gap-2 ${
+            actionMsg.type === 'success'
+              ? 'bg-emerald-950/80 border-emerald-500/50 text-emerald-300'
+              : 'bg-red-950/80 border-red-500/50 text-red-300'
+          }`}
+        >
+          {actionMsg.type === 'success' ? <CheckCircle className="w-5 h-5 text-emerald-400" /> : <AlertCircle className="w-5 h-5 text-red-400" />}
+          {actionMsg.text}
+        </div>
+      )}
+
+      {/* Filters and Controls */}
+      <div className="flex flex-wrap items-center justify-between gap-4 bg-gray-900/50 border border-gray-800 p-4 rounded-2xl">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-xs text-gray-400 font-bold flex items-center gap-1 mr-2">
+            <Filter className="w-3.5 h-3.5" /> Hạng:
+          </span>
+          {[
+            { id: 'all', label: 'Tất cả' },
+            { id: 'white', label: 'Trắng' },
+            { id: 'blue', label: 'Xanh' },
+            { id: 'purple', label: 'Tím' },
+            { id: 'red', label: 'Đỏ' },
+            { id: 'gold', label: 'Vàng' }
+          ].map((f) => (
+            <button
+              key={f.id}
+              onClick={() => setFilterRarity(f.id)}
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                filterRarity === f.id
+                  ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/30'
+                  : 'bg-gray-800 text-gray-400 hover:text-white hover:bg-gray-700'
+              }`}
+            >
+              {f.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="flex items-center gap-2">
+            <span className="text-xs text-gray-400 font-bold">Sắp xếp:</span>
+            <select
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value as any)}
+              className="bg-gray-800 border border-gray-700 text-xs text-gray-200 rounded-xl px-3 py-1.5 font-bold focus:outline-none focus:border-indigo-500 cursor-pointer"
+            >
+              <option value="newest">Mới nhất</option>
+              <option value="value_desc">Giá trị: Cao &rarr; Thấp</option>
+              <option value="value_asc">Giá trị: Thấp &rarr; Cao</option>
+            </select>
+          </div>
+
+          <div className="h-5 w-px bg-gray-700 hidden sm:block" />
+
+          <div className="text-xs font-bold text-gray-300">
+            <span>{items.length} món</span> • <span className="text-yellow-400 font-black">{totalValue.toLocaleString('vi-VN')} 🪙</span>
+          </div>
+
+          {items.length > 0 && (
+            <button
+              disabled={isSellingAll}
+              onClick={handleSellAll}
+              className="px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-red-600 to-rose-600 hover:from-red-500 hover:to-rose-500 text-white font-bold text-xs flex items-center gap-1.5 transition-all shadow-md shadow-red-600/20 cursor-pointer"
+            >
+              <Trash2 className="w-3.5 h-3.5" /> Bán Tất Cả
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Items Grid */}
+      {filteredItems.length === 0 ? (
+        <div className="bg-gray-900/40 border border-dashed border-gray-800 rounded-3xl p-12 flex flex-col items-center justify-center text-center gap-4">
+          <div className="text-5xl opacity-40">🎒</div>
+          <div>
+            <h3 className="text-lg font-bold text-gray-300">Kho đồ hiện tại đang trống</h3>
+            <p className="text-xs text-gray-500 mt-1">Thắng trận multiplayer hoặc thắng Kéo Búa Bao để nhận vật phẩm rơi!</p>
+          </div>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
+          {filteredItems.map((item) => {
+            const cfg = RARITY_CONFIG[item.rarity];
+            const isSelling = sellingId === item.id;
+            return (
+              <div
+                key={item.id}
+                className={`p-4 rounded-3xl border ${cfg.border}/60 ${cfg.bg} flex flex-col justify-between shadow-xl relative overflow-hidden group hover:scale-[1.02] transition-all`}
+              >
+                <div className="flex items-center justify-between text-[10px] font-bold text-gray-400 mb-2">
+                  <span className={`uppercase font-black ${cfg.text}`}>{cfg.label}</span>
+                  <span>{new Date(item.obtainedAt).toLocaleDateString('vi-VN')}</span>
+                </div>
+
+                <div className="text-5xl my-4 text-center group-hover:scale-110 transition-transform drop-shadow-md">
+                  {item.icon}
+                </div>
+
+                <div className="mb-4 text-center">
+                  <h4 className={`font-black text-sm truncate ${cfg.text}`}>{item.name}</h4>
+                  <div className="text-sm font-black text-yellow-400 mt-1 flex items-center justify-center gap-1">
+                    <Coins className="w-4 h-4" /> {item.value.toLocaleString('vi-VN')} 🪙
+                  </div>
+                </div>
+
+                <div className="flex gap-2">
+                  <button
+                    disabled={isSelling}
+                    onClick={() => handleSellItem(item)}
+                    className="flex-1 py-2 px-3 rounded-xl bg-gray-950/70 hover:bg-red-500/20 hover:text-red-300 border border-gray-700/60 hover:border-red-500/50 text-gray-300 text-xs font-bold transition-all cursor-pointer flex items-center justify-center gap-1"
+                  >
+                    <Coins className="w-3.5 h-3.5 text-yellow-400" /> Bán ({item.value}🪙)
+                  </button>
+                </div>
+
+                <div className="absolute bottom-0 left-0 right-0 h-1" style={{ backgroundColor: cfg.hex }} />
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+};
+
+export default InventoryView;
