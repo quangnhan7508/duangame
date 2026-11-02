@@ -161,6 +161,44 @@ docker-compose down            # stop
 
 The app is served at `http://localhost:3000`.
 
+---
+
+## 7. Deploy on Render.com
+
+### Option A — Blueprint (recommended)
+
+1. Push the repo to GitHub.
+2. Render Dashboard → **New → Blueprint** → select the repository.
+3. Render reads `render.yaml` and creates the web service automatically.
+
+### Option B — Manual Web Service
+
+| Setting | Value |
+| --- | --- |
+| Runtime | Node |
+| Build Command | `npm install --include=dev --no-audit --no-fund && npm run build` |
+| Start Command | `npm start` |
+| Health Check Path | `/api/health` |
+| Node version | `20.20.2` (env var `NODE_VERSION`, or the repo `.nvmrc`) |
+
+The `--include=dev` flag is required: Render sets `NODE_ENV=production` during the build,
+so a plain `npm install` would skip `typescript` and `vite`, and `npm run build` would fail
+with exit code 1.
+
+### Persistence on Render
+
+The free plan has an **ephemeral filesystem**: `data/*.json` is wiped on every deploy or
+restart, which resets accounts, balances and inventory. Set these environment variables
+(Render → service → Environment) to use Upstash Redis instead:
+
+```
+UPSTASH_REDIS_REST_URL=...
+UPSTASH_REDIS_REST_TOKEN=...
+```
+
+Without them the server still runs, but data resets after each deploy. Free web services
+also spin down after ~15 minutes of inactivity, so the first request afterwards is slow.
+
 ### Optional persistence
 Set `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN` to persist users, sessions,
 giftcodes and transactions in Upstash Redis. Without them the server falls back to local

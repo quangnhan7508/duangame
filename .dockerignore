@@ -1,0 +1,27 @@
+# Keep the Docker build context small and platform-safe.
+# node_modules must never be copied from the host: host installs may contain
+# platform-specific binaries (esbuild/rollup) that break the Linux build stage.
+node_modules
+**/node_modules
+
+# Build output is produced inside the image
+dist
+**/dist
+
+# Local/runtime data and secrets
+data
+**/data
+.env
+.env.*
+
+# VCS / tooling metadata
+.git
+.gitignore
+.github
+
+# Local logs and temp files
+*.log
+*.tmp
+
+# Docs and non-runtime assets
+*.md
